@@ -8,7 +8,7 @@
 - **Trabalhos técnicos** também são exportados, com a natureza "Outra" (ajuste no Lattes depois de importar) e a instituição do registro como financiadora.
 - O XML para o Importar leva o cabeçalho completo do currículo atual (elemento DADOS-GERAIS), como o Lattes o exportou. **Ele contém dados pessoais, como CPF e endereço**: envie o arquivo só ao Lattes e apague-o depois.
 - Redes sociais, sites e blogs mostram um aviso ao exportar: esse tipo também é posterior a 2011 e pode fazer o Lattes recusar o arquivo inteiro.
-- A importação do XML do Lattes traz esses campos e separa os quatro tipos. Registros antigos em "Produção artística/cultural" continuam como estão e são exportados como "Outra"; troque o tipo para completar os campos.
+- A importação do XML do Lattes traz esses campos e separa os quatro tipos, também quando a obra está em "Apresentação de obra artística" ou em outra categoria antiga. Registros antigos em "Produção artística/cultural" continuam como estão e são exportados como "Outra"; troque o tipo para completar os campos.
 
 ## 1.5.0
 

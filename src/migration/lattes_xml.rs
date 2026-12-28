@@ -227,11 +227,6 @@ const PRODUC_KINDS: &[(&str, &str, &str)] = &[
         "Outras produções técnicas",
         "5_producoes\\outras_tecnicas\\",
     ),
-    (
-        "APRESENTACAO-DE-OBRA-ARTISTICA",
-        "Produção artística/cultural",
-        "5_producoes\\artistica_cultural\\",
-    ),
 ];
 
 const ORIENT_KINDS: &[(&str, &str, &str)] = &[
@@ -865,6 +860,11 @@ fn lookup_kind(elem: &str) -> Option<(&'static str, &'static str, &'static str, 
     if let Some(a) = crate::arte::do_elemento(elem) {
         return Some(("producoes", a.elemento, a.nome, a.folder));
     }
+    if let Some(f) = crate::arte::formato_do_elemento(elem) {
+        // o tipo certo depende da natureza e é definido quando o elemento termina
+        let a = &crate::arte::OUTRA;
+        return Some(("producoes", f.elemento, a.nome, a.folder));
+    }
     for &(cat, slice) in &[
         ("producoes", PRODUC_KINDS),
         ("orientacoes", ORIENT_KINDS),
@@ -1008,10 +1008,21 @@ impl Builder {
                 let mut autores = self.autores;
                 autores.sort_by_key(|(o, _)| *o);
                 item.autores = autores.into_iter().map(|(_, a)| a).collect();
+                let info = self.extra.get("DESCRICAO-INFORMACOES-ADICIONAIS");
+                let info = crate::arte::do_info(info.map_or("", |s| s.as_str()));
                 if let Some(t) = crate::arte::do_elemento(self.elem) {
                     item.arte = crate::arte::do_xml(t, &self.basic, &self.detail);
                     item.journal =
                         first_attr(&self.detail, &[crate::arte::PROMOTORA]).map(|j| clean_text(&j));
+                    item.arte.extend(info);
+                } else if let Some(f) = crate::arte::formato_do_elemento(self.elem) {
+                    let (t, campos, promotora) =
+                        crate::arte::do_formato(f, &self.basic, &self.detail);
+                    item.tipo = t.nome.into();
+                    item.folder = t.folder.into();
+                    item.arte = campos;
+                    item.arte.extend(info);
+                    item.journal = item.arte.remove("promotora").or(promotora);
                 }
                 Some(item)
             }

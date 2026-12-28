@@ -439,20 +439,123 @@ const ROTULOS: &[(&str, &str)] = &[
 /// Tamanho dos campos de texto longo, segundo os comentários do DTD.
 const MAX_INFO: usize = 2000;
 
+/// Funções que têm código próprio em ATIVIDADE-DOS-AUTORES: (rótulo, código).
+const ATIVIDADES: &[(&str, &str)] = &[
+    ("Canto", "CANTO"),
+    ("Criação", "CRIACAO"),
+    ("Dança", "DANCA"),
+    ("Direção", "DIRECAO"),
+    ("Encenação", "ENCENACAO"),
+    ("Instrumento musical", "INSTRUMENTO_MUSICAL"),
+    ("Regência", "REGENCIA"),
+    ("Roteiro", "ROTEIRO"),
+];
+
 /// Código de ATIVIDADE-DOS-AUTORES e se ele diz tudo o que a função digitada diz.
 fn atividade(v: &str) -> (&'static str, bool) {
-    match fold(v).as_str() {
-        "canto" => ("CANTO", true),
-        "criacao" => ("CRIACAO", true),
-        "danca" => ("DANCA", true),
-        "direcao" => ("DIRECAO", true),
-        "encenacao" => ("ENCENACAO", true),
-        "instrumento musical" => ("INSTRUMENTO_MUSICAL", true),
-        "regencia" => ("REGENCIA", true),
-        "roteiro" => ("ROTEIRO", true),
-        f if f.contains([',', ';', '/']) || f.contains(" e ") => ("VARIAS", false),
-        _ => ("OUTRA", false),
+    let f = fold(v);
+    if let Some((_, cod)) = ATIVIDADES.iter().find(|(r, _)| fold(r) == f) {
+        (cod, true)
+    } else if f.contains([',', ';', '/']) || f.contains(" e ") {
+        ("VARIAS", false)
+    } else {
+        ("OUTRA", false)
     }
+}
+
+/// Formato de um elemento anterior a 2011, para ler um XML que os tenha. O de "Outra produção"
+/// fica fora: é o mesmo elemento do `Tipo`.
+pub fn formato_do_elemento(elem: &str) -> Option<&'static Formato> {
+    [
+        &APRESENTACAO,
+        &ARRANJO,
+        &COMPOSICAO,
+        &OBRA_VISUAL,
+        &SONOPLASTIA,
+    ]
+    .into_iter()
+    .find(|f| f.elemento == elem)
+}
+
+/// Lê uma obra de um elemento anterior a 2011: tipo no app, campos e instituição promotora.
+pub fn do_formato(
+    f: &'static Formato,
+    basicos: &HashMap<String, String>,
+    detalhes: &HashMap<String, String>,
+) -> (&'static Tipo, Campos, Option<String>) {
+    let ler = |m: &HashMap<String, String>, k: &str| {
+        m.get(k)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "NAO_INFORMADO")
+    };
+    let cod = ler(basicos, "NATUREZA").unwrap_or_default();
+    let (tipo, padrao) = match f.elemento {
+        "ARRANJO-MUSICAL" => (&MUSICA, "Arranjo"),
+        "COMPOSICAO-MUSICAL" => (&MUSICA, "Composição"),
+        "SONOPLASTIA" => (&MUSICA, "Trilha sonora"),
+        "OBRA-DE-ARTES-VISUAIS" => (&VISUAIS, "Outra"),
+        _ if cod == "MUSICAL" => (&MUSICA, "Apresentação de obra"),
+        _ => (&CENICAS, "Outra"),
+    };
+    let mut out = Campos::new();
+    let natureza = f.naturezas.iter().find(|(_, c)| *c == cod);
+    out.insert(
+        "natureza".into(),
+        natureza.map_or(padrao, |(r, _)| r).to_string(),
+    );
+    for (campo, attr) in BASICOS {
+        if let Some(v) = ler(basicos, attr) {
+            out.insert((*campo).into(), v);
+        }
+    }
+    for (campo, attr) in f.detalhes {
+        if let Some(v) = ler(detalhes, attr) {
+            out.insert((*campo).into(), v);
+        }
+    }
+    if let Some(v) = ler(detalhes, "TIPO-DE-EVENTO").filter(|v| v != "OUTRO") {
+        out.insert("tipo_evento".into(), v);
+    }
+    let funcao = ler(detalhes, "ATIVIDADE-DOS-AUTORES");
+    if let Some((r, _)) = ATIVIDADES
+        .iter()
+        .find(|(_, c)| Some(*c) == funcao.as_deref())
+    {
+        out.insert("atividade".into(), r.to_string());
+    }
+    (tipo, out, f.promotora.and_then(|a| ler(detalhes, a)))
+}
+
+/// Campos que a exportação pôs em INFORMACOES-ADICIONAIS ("Função: x. Estreia: y."). Texto que
+/// não começa por um dos rótulos não é nosso e fica de fora.
+pub fn do_info(info: &str) -> Campos {
+    let info = info.trim();
+    let mut marcas: Vec<(usize, usize, &str)> = ROTULOS
+        .iter()
+        .filter_map(|(campo, rotulo)| {
+            let r = format!("{rotulo}: ");
+            if info.starts_with(&r) {
+                return Some((0, r.len(), *campo));
+            }
+            let r = format!(". {r}");
+            info.find(&r).map(|i| (i, i + r.len(), *campo))
+        })
+        .collect();
+    marcas.sort_unstable();
+    if marcas.first().is_none_or(|m| m.0 != 0) {
+        return Campos::new();
+    }
+    let mut out = Campos::new();
+    for (i, (_, ini, campo)) in marcas.iter().enumerate() {
+        let fim = marcas.get(i + 1).map_or(info.len(), |m| m.0);
+        let v = info[*ini..fim].trim().trim_end_matches('.');
+        let v = match data(v).filter(|_| campo.starts_with("data_")) {
+            Some(d) => d.format("%Y-%m-%d").to_string(),
+            None => v.to_string(),
+        };
+        out.insert((*campo).into(), v);
+    }
+    out
 }
 
 /// Uma obra pronta para o XML do Importar.
@@ -733,5 +836,60 @@ mod tests {
             );
             assert_eq!(o.info, info, "{natureza}");
         }
+    }
+
+    #[test]
+    fn exportar_e_ler_de_volta_mantem_os_campos() {
+        let comuns = [
+            ("atividade", "Atuação e cenografia"),
+            ("data_estreia", "2025-07-17"),
+        ];
+        let casos: [(&Tipo, &[(&str, &str)]); 7] = [
+            (
+                &CENICAS,
+                &[
+                    ("natureza", "Teatral"),
+                    ("duracao", "70"),
+                    ("cidade", "Osasco"),
+                ],
+            ),
+            (
+                &CENICAS,
+                &[("natureza", "Audiovisual"), ("itinerante", "Sim")],
+            ),
+            (&VISUAIS, &[("natureza", "Filme"), ("local", "Galeria")]),
+            (
+                &VISUAIS,
+                &[
+                    ("natureza", "Webart"),
+                    ("temporada", "Maio a junho de 2025"),
+                ],
+            ),
+            (
+                &MUSICA,
+                &[("natureza", "Interpretação"), ("pais", "Brasil")],
+            ),
+            (&MUSICA, &[("natureza", "Arranjo"), ("idioma", "Português")]),
+            (
+                &MUSICA,
+                &[("natureza", "Trilha sonora"), ("local_estreia", "Teatro X")],
+            ),
+        ];
+        for (t, proprios) in casos {
+            let mut c = campos(&comuns);
+            c.extend(campos(proprios));
+            let o = obra(t, &c, "Grupo X", "x", &mut Vec::new());
+            let mapa = |v: &[(&'static str, String)]| -> HashMap<String, String> {
+                v.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+            };
+            let f = formato_do_elemento(o.formato.elemento).unwrap();
+            let (tipo, mut lido, promotora) = do_formato(f, &mapa(&o.basicos), &mapa(&o.detalhes));
+            lido.extend(do_info(&o.info));
+            let promotora = lido.remove("promotora").or(promotora);
+            assert_eq!(tipo.nome, t.nome, "{c:?}");
+            assert_eq!(lido, c);
+            assert_eq!(promotora.as_deref(), Some("Grupo X"), "{c:?}");
+        }
+        assert!(do_info("Peça premiada. Local: Osasco.").is_empty());
     }
 }
