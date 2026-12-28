@@ -780,10 +780,18 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                     ("HOME-PAGE-DO-TRABALHO", &url),
                     ("DOI", &doi),
                 ],
-            ) + &vazio(
-                "DETALHAMENTO-DO-TRABALHO-TECNICO",
-                &[("INSTITUICAO-FINANCIADORA", &veiculo)],
-            ) + &autores(r, p, avisos),
+            ) + &vazio("DETALHAMENTO-DO-TRABALHO-TECNICO", &[])
+                + &autores(r, p, avisos)
+                // cliente ou local do trabalho; não é INSTITUICAO-FINANCIADORA
+                + &if veiculo.trim().is_empty() {
+                    String::new()
+                } else {
+                    let info = format!("Instituição ou evento: {}.", veiculo.trim());
+                    vazio(
+                        "INFORMACOES-ADICIONAIS",
+                        &[("DESCRICAO-INFORMACOES-ADICIONAIS", &info)],
+                    )
+                },
         ),
         ApresentacaoObra | ArranjoMusical | ComposicaoMusical | ObraVisual | OutraArtistica
         | Sonoplastia => {
@@ -1407,6 +1415,28 @@ mod tests {
             titulo: Some(titulo.into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cliente_do_trabalho_tecnico_nao_vira_financiador() {
+        let mut r = rec("producoes", "Trabalhos técnicos", "Sala X");
+        r.journal = Some("Escape Y".into());
+        let xml = elemento(
+            Lugar::TrabalhoTecnico,
+            &r,
+            &Pessoa::default(),
+            1,
+            &mut Vec::new(),
+        );
+        assert!(!xml.contains("FINANCIADORA"), "{xml}");
+        let arq = std::env::temp_dir().join(format!("lattes_tec_{}.xml", std::process::id()));
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><CURRICULO-VITAE><PRODUCAO-TECNICA>{xml}</PRODUCAO-TECNICA></CURRICULO-VITAE>"#
+        );
+        std::fs::write(&arq, doc).unwrap();
+        let lidos = crate::migration::lattes_xml::parse_lattes_xml(&arq).unwrap();
+        let _ = std::fs::remove_file(&arq);
+        assert_eq!(lidos[0].journal.as_deref(), Some("Escape Y"));
     }
 
     #[test]

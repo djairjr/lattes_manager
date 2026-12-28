@@ -1023,6 +1023,8 @@ impl Builder {
                     item.arte = campos;
                     item.arte.extend(info);
                     item.journal = item.arte.remove("promotora").or(promotora);
+                } else if item.journal.is_none() {
+                    item.journal = info.get("promotora").cloned();
                 }
                 Some(item)
             }
