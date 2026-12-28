@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 
-const REPO: &str = "NEPEM-UFSC/lattes_manager";
+// Fork: consultar o projeto original ofereceria trocar esta versão por uma sem as mudanças do fork.
+const REPO: &str = "djairjr/lattes_manager";
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct UpdateInfo {

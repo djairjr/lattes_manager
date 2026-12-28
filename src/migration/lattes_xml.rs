@@ -227,11 +227,6 @@ const PRODUC_KINDS: &[(&str, &str, &str)] = &[
         "Outras produções técnicas",
         "5_producoes\\outras_tecnicas\\",
     ),
-    (
-        "APRESENTACAO-DE-OBRA-ARTISTICA",
-        "Produção artística/cultural",
-        "5_producoes\\artistica_cultural\\",
-    ),
 ];
 
 const ORIENT_KINDS: &[(&str, &str, &str)] = &[
@@ -387,6 +382,11 @@ const EVENTO_KINDS: &[(&str, &str, &str)] = &[
         "9_eventos\\organizacao_eventos\\",
     ),
 ];
+
+/// SOFTWARE sem dados de registro: no Lattes é "Programa de computador sem registro", na
+/// produção técnica. Com registro, vai para Patentes e Registros (`PATENTE_KINDS`).
+pub const SOFTWARE_SEM_REGISTRO: &str = "Programas de computador sem registro";
+const SOFTWARE_SEM_REGISTRO_PASTA: &str = "5_producoes\\programas_sem_registro\\";
 
 const PATENTE_KINDS: &[(&str, &str, &str)] = &[
     (
@@ -865,6 +865,11 @@ fn lookup_kind(elem: &str) -> Option<(&'static str, &'static str, &'static str, 
     if let Some(a) = crate::arte::do_elemento(elem) {
         return Some(("producoes", a.elemento, a.nome, a.folder));
     }
+    if let Some(f) = crate::arte::formato_do_elemento(elem) {
+        // o tipo certo depende da natureza e é definido quando o elemento termina
+        let a = &crate::arte::OUTRA;
+        return Some(("producoes", f.elemento, a.nome, a.folder));
+    }
     for &(cat, slice) in &[
         ("producoes", PRODUC_KINDS),
         ("orientacoes", ORIENT_KINDS),
@@ -972,8 +977,19 @@ impl Builder {
             .and_then(|s| parse_year_str(&s[s.len() - 4..]))
         });
         let url = pick_url(&self.basic, &self.detail);
+        let mut category = self.category;
+        // o Lattes pode trazer REGISTRO-OU-PATENTE só com o tipo e o formato das datas
+        let sem_registro = self.elem == "SOFTWARE"
+            && !self.registro.iter().any(|(k, v)| {
+                k != "TIPO-PATENTE" && !k.starts_with("FORMATO-") && !v.trim().is_empty()
+            });
+        if sem_registro {
+            category = "producoes";
+            tipo = SOFTWARE_SEM_REGISTRO;
+            folder = SOFTWARE_SEM_REGISTRO_PASTA;
+        }
 
-        match self.category {
+        match category {
             "producoes" => {
                 let titulo = pick_title(&self.basic, &self.detail)?;
                 if self.elem == "TRABALHO-EM-EVENTOS" {
@@ -1008,10 +1024,26 @@ impl Builder {
                 let mut autores = self.autores;
                 autores.sort_by_key(|(o, _)| *o);
                 item.autores = autores.into_iter().map(|(_, a)| a).collect();
+                let info = self.extra.get("DESCRICAO-INFORMACOES-ADICIONAIS");
+                let info = crate::arte::do_info(info.map_or("", |s| s.as_str()));
                 if let Some(t) = crate::arte::do_elemento(self.elem) {
                     item.arte = crate::arte::do_xml(t, &self.basic, &self.detail);
                     item.journal =
                         first_attr(&self.detail, &[crate::arte::PROMOTORA]).map(|j| clean_text(&j));
+                    item.arte.extend(info);
+                } else if let Some(f) = crate::arte::formato_do_elemento(self.elem) {
+                    let (t, campos, promotora) =
+                        crate::arte::do_formato(f, &self.basic, &self.detail);
+                    item.tipo = t.nome.into();
+                    item.folder = t.folder.into();
+                    item.arte = campos;
+                    item.arte.extend(info);
+                    item.journal = item.arte.remove("promotora").or(promotora);
+                } else if sem_registro {
+                    // o que o XML traz aqui é a financiadora, não a promotora
+                    item.journal = info.get("promotora").cloned();
+                } else if item.journal.is_none() {
+                    item.journal = info.get("promotora").cloned();
                 }
                 Some(item)
             }
@@ -1729,6 +1761,26 @@ pub fn dados_gerais_attrs(path: &Path) -> Result<HashMap<String, String>, String
     }
 }
 
+/// O elemento DADOS-GERAIS inteiro, sem alterar nada. None se faltar ou se o XML não for legível.
+pub fn dados_gerais_xml(path: &Path) -> Option<String> {
+    let text = decode_bytes(&read_xml_bytes(path).ok()?);
+    let mut reader = Reader::from_str(&text);
+    loop {
+        let ini = reader.buffer_position() as usize;
+        match reader.read_event().ok()? {
+            Event::Empty(e) if e.name().as_ref() == b"DADOS-GERAIS" => {
+                return Some(text[ini..reader.buffer_position() as usize].to_string());
+            }
+            Event::Start(e) if e.name().as_ref() == b"DADOS-GERAIS" => {
+                reader.read_to_end(e.name()).ok()?;
+                return Some(text[ini..reader.buffer_position() as usize].to_string());
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
 /// Faz o parse do XML Lattes e retorna todos os itens encontrados (sem marcar duplicatas).
 pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
     let bytes = read_xml_bytes(path)?;
@@ -2333,25 +2385,29 @@ impl TitleIndex {
 
     /// true se já existe (exato ou ≥ 0,92 de similaridade); senão registra e devolve false.
     fn seen_or_insert(&mut self, title: &str, marca: Marca) -> bool {
+        let existe = self.seen(title, &marca);
+        if !existe {
+            self.insert(title, marca);
+        }
+        existe
+    }
+
+    fn seen(&self, title: &str, marca: &Marca) -> bool {
         let key = normalize_title(title);
         if key.is_empty() {
             return true;
         }
         let t = crate::files::linker::trigrams(title);
         let lt = t.len() as f64;
-        let existe = self.itens.iter().any(|(k, o, m)| {
-            if m.distinta(&marca) {
+        self.itens.iter().any(|(k, o, m)| {
+            if m.distinta(marca) {
                 return false;
             }
             let lo = o.len() as f64;
             *k == key
                 || (lt.min(lo) / lt.max(lo).max(1.0) >= 0.85
                     && crate::files::linker::dice(&t, o) >= 0.92)
-        });
-        if !existe {
-            self.itens.push((key, t, marca));
-        }
-        existe
+        })
     }
 }
 
@@ -2376,6 +2432,8 @@ impl MultiTitleIndex {
             ("encargos", "SELECT COALESCE(titulo, descricao), ano, NULL, NULL, NULL FROM atuacao WHERE COALESCE(titulo, descricao) IS NOT NULL"),
             ("projetos", "SELECT descricao, NULL, NULL, NULL, NULL FROM projetos WHERE descricao IS NOT NULL"),
             ("patentes", "SELECT descricao, NULL, NULL, NULL, NULL FROM patentes WHERE descricao IS NOT NULL"),
+            // até a 1.5.0+arte.1, todo software importado ficava em patentes
+            ("software", "SELECT descricao, NULL, NULL, NULL, NULL FROM patentes WHERE descricao IS NOT NULL AND (fold(tipo) LIKE '%programa%' OR fold(tipo) LIKE '%software%')"),
             ("eventos", "SELECT descricao, ano, NULL, NULL, NULL FROM eventos WHERE descricao IS NOT NULL"),
         ] {
             let mut idx = TitleIndex::default();
@@ -2503,6 +2561,14 @@ impl MultiTitleIndex {
                 }
             }
             _ => {}
+        }
+        if it.tipo == SOFTWARE_SEM_REGISTRO
+            && self
+                .by_cat
+                .get("software")
+                .is_some_and(|i| i.seen(text, &marca))
+        {
+            return true;
         }
         self.by_cat
             .entry(cat)

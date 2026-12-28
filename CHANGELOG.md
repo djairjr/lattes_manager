@@ -1,12 +1,22 @@
 # Histórico de versões
 
-## Não lançado
+## 1.5.0+arte.2
+
+- Novo tipo em Produções: **Programas de computador sem registro**, como na produção técnica do Lattes. A importação do XML põe ali os softwares que não têm dados de registro; os registrados continuam em **Patentes e Registros**. Os dois são exportados como software.
+- Os softwares importados antes desta versão continuam em Patentes e Registros, visíveis e editáveis, e não se repetem ao importar o XML de novo.
+- Correção: a exportação dos **trabalhos técnicos** não informa mais a instituição do registro como financiadora. Ela vai em "Informações adicionais".
+
+## 1.5.0+arte.1
+
+Versão do fork, sobre a 1.5.0. A verificação de atualizações consulta o fork, para não trocar esta versão pela do projeto original.
 
 ### Produção artística e cultural
 - Novos tipos em Produções: **Artes cênicas**, **Artes visuais**, **Música** e **Outra produção artística/cultural**, com os campos do Lattes: natureza, atividade dos autores (função), tipo de evento, estreia, temporada, local, cidade, duração, premiação e obra de referência.
-- **Exportar para o Lattes (XML)** inclui a produção artística. Datas, duração e naturezas fora do formato do Lattes ficam de fora ou saem como "Outra", com aviso. O arquivo segue o esquema do CNPq de 2022; falta confirmar no Importar da Plataforma Lattes, por isso importe primeiro um item só.
-- **Trabalhos técnicos** também são exportados, com a natureza "Outra" (ajuste no Lattes depois de importar) e a instituição do registro como financiadora.
-- A importação do XML do Lattes traz esses campos e separa os quatro tipos. Registros antigos em "Produção artística/cultural" continuam como estão e são exportados como "Outra"; troque o tipo para completar os campos.
+- **Exportar para o Lattes (XML)** inclui a produção artística. No Importar, a peça de teatro entra como "Apresentação de obra artística", o formato que a Plataforma Lattes aceitou em teste; o tipo "Artes cênicas" fez o arquivo ser recusado. Artes visuais e música usam os tipos equivalentes, ainda sem teste. Função, estreia, temporada e outros campos que não existem nesses tipos vão para as informações adicionais da obra.
+- **Trabalhos técnicos** também são exportados, com a natureza "Outra" (ajuste no Lattes depois de importar). A instituição do registro ia como financiadora.
+- O XML para o Importar leva o cabeçalho completo do currículo atual (elemento DADOS-GERAIS), como o Lattes o exportou. **Ele contém dados pessoais, como CPF e endereço**: envie o arquivo só ao Lattes e apague-o depois.
+- Redes sociais, sites e blogs mostram um aviso ao exportar: esse tipo também é posterior a 2011 e pode fazer o Lattes recusar o arquivo inteiro.
+- A importação do XML do Lattes traz esses campos e separa os quatro tipos, também quando a obra está em "Apresentação de obra artística" ou em outra categoria antiga. Registros antigos em "Produção artística/cultural" continuam como estão e são exportados como "Outra"; troque o tipo para completar os campos.
 
 ## 1.5.0
 
