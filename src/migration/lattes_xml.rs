@@ -1729,6 +1729,26 @@ pub fn dados_gerais_attrs(path: &Path) -> Result<HashMap<String, String>, String
     }
 }
 
+/// O elemento DADOS-GERAIS inteiro, sem alterar nada. None se faltar ou se o XML não for legível.
+pub fn dados_gerais_xml(path: &Path) -> Option<String> {
+    let text = decode_bytes(&read_xml_bytes(path).ok()?);
+    let mut reader = Reader::from_str(&text);
+    loop {
+        let ini = reader.buffer_position() as usize;
+        match reader.read_event().ok()? {
+            Event::Empty(e) if e.name().as_ref() == b"DADOS-GERAIS" => {
+                return Some(text[ini..reader.buffer_position() as usize].to_string());
+            }
+            Event::Start(e) if e.name().as_ref() == b"DADOS-GERAIS" => {
+                reader.read_to_end(e.name()).ok()?;
+                return Some(text[ini..reader.buffer_position() as usize].to_string());
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
 /// Faz o parse do XML Lattes e retorna todos os itens encontrados (sem marcar duplicatas).
 pub fn parse_lattes_xml(path: &Path) -> Result<Vec<XmlProduction>, String> {
     let bytes = read_xml_bytes(path)?;

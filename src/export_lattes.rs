@@ -66,6 +66,8 @@ pub struct Pessoa {
     pub nacionalidade: String,
     pub sexo: String,
     pub permissao: String,
+    /// Elemento DADOS-GERAIS inteiro, como veio no XML do Lattes.
+    pub dados_gerais: Option<String>,
 }
 
 // ---------------------------------------------------------------- destino de cada registro
@@ -90,10 +92,12 @@ enum Lugar {
     RadioTv,
     MidiaSocial,
     OutraTecnica,
+    ApresentacaoObra,
+    ArranjoMusical,
+    ComposicaoMusical,
+    ObraVisual,
     OutraArtistica,
-    ArtesCenicas,
-    ArtesVisuais,
-    Musica,
+    Sonoplastia,
     OrientMestrado,
     OrientDoutorado,
     OrientPosDoc,
@@ -138,9 +142,8 @@ impl Lugar {
             Software | TrabalhoTecnico => &[PT],
             Apresentacao | Curso | MaterialDidatico | OrganizacaoEvento | RadioTv | MidiaSocial
             | OutraTecnica => &[PT, "DEMAIS-TIPOS-DE-PRODUCAO-TECNICA"],
-            OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => {
-                &["OUTRA-PRODUCAO", "PRODUCAO-ARTISTICA-CULTURAL"]
-            }
+            ApresentacaoObra | ArranjoMusical | ComposicaoMusical | ObraVisual | OutraArtistica
+            | Sonoplastia => &["OUTRA-PRODUCAO", "PRODUCAO-ARTISTICA-CULTURAL"],
             OrientMestrado | OrientDoutorado | OrientPosDoc | OrientOutras => {
                 &["OUTRA-PRODUCAO", "ORIENTACOES-CONCLUIDAS"]
             }
@@ -175,7 +178,8 @@ impl Lugar {
             Curso | MaterialDidatico | OrganizacaoEvento | RadioTv | MidiaSocial | OutraTecnica => {
                 "Outras produções técnicas"
             }
-            OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => "Produção artística/cultural",
+            ApresentacaoObra | ArranjoMusical | ComposicaoMusical | ObraVisual | OutraArtistica
+            | Sonoplastia => "Produção artística/cultural",
             OrientMestrado
             | OrientDoutorado
             | OrientPosDoc
@@ -205,10 +209,12 @@ fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
     let t = fold(r.tipo.as_deref().unwrap_or(""));
     match cat {
         "producoes" => Some(if let Some(a) = arte::do_tipo(&t) {
-            match a.elemento {
-                "ARTES-CENICAS" => ArtesCenicas,
-                "ARTES-VISUAIS" => ArtesVisuais,
-                "MUSICA" => Musica,
+            match arte::formato(a, &arte::ler(r.arte.as_deref())).elemento {
+                "APRESENTACAO-DE-OBRA-ARTISTICA" => ApresentacaoObra,
+                "ARRANJO-MUSICAL" => ArranjoMusical,
+                "COMPOSICAO-MUSICAL" => ComposicaoMusical,
+                "OBRA-DE-ARTES-VISUAIS" => ObraVisual,
+                "SONOPLASTIA" => Sonoplastia,
                 _ => OutraArtistica,
             }
         } else if tem(&t, &["artigos aceitos", "artigo aceito"]) {
@@ -399,6 +405,9 @@ pub fn listar(conn: &Connection, root: &Path, f: &Filtro) -> Result<Vec<Candidat
             let titulo = titulo_de(&r);
             let aviso = match destino {
                 None => Some("O Importar do Lattes não recebe este tipo: cadastre direto no Lattes.".into()),
+                Some(Lugar::MidiaSocial) => {
+                    Some("O Importar pode recusar o arquivo inteiro por causa deste tipo, que entrou no esquema do Lattes só em 2011. Prefira cadastrar direto no Lattes.".into())
+                }
                 Some(_) if titulo.is_empty() => Some("Sem título: o Lattes não teria como conferir duplicatas.".into()),
                 Some(_) if r.tipo.as_deref().is_some_and(|t| fold(t) == fold(arte::TIPO_ANTIGO)) => {
                     Some("Vai como \"Outra produção artística/cultural\". Se for artes cênicas, artes visuais ou música, troque o tipo do registro antes de exportar.".into())
@@ -776,34 +785,38 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                 &[("INSTITUICAO-FINANCIADORA", &veiculo)],
             ) + &autores(r, p, avisos),
         ),
-        OutraArtistica | ArtesCenicas | ArtesVisuais | Musica => {
-            let a = match l {
-                ArtesCenicas => &arte::CENICAS,
-                ArtesVisuais => &arte::VISUAIS,
-                Musica => &arte::MUSICA,
-                _ => &arte::OUTRA,
-            };
+        ApresentacaoObra | ArranjoMusical | ComposicaoMusical | ObraVisual | OutraArtistica
+        | Sonoplastia => {
             let campos = arte::ler(r.arte.as_deref());
-            let (mut basicos, mut detalhes) = arte::atributos(a, &campos, &titulo, avisos);
-            basicos.push(("TITULO", titulo.clone()));
-            basicos.push(("ANO", ano.clone()));
-            basicos.push(("HOME-PAGE", url.clone()));
-            detalhes.push((arte::PROMOTORA, veiculo.clone()));
+            let tipo = arte::do_tipo(&t).unwrap_or(&arte::OUTRA);
+            let mut o = arte::obra(tipo, &campos, &veiculo, &titulo, avisos);
+            o.basicos.push(("TITULO", titulo.clone()));
+            o.basicos.push(("ANO", ano.clone()));
+            o.basicos.push(("HOME-PAGE", url.clone()));
             let refs = |v: &[(&'static str, String)]| -> String {
                 v.iter()
                     .filter(|(_, v)| !v.is_empty())
                     .map(|(k, v)| format!(" {k}=\"{}\"", esc(v)))
                     .collect()
             };
+            let info = if o.info.is_empty() {
+                String::new()
+            } else {
+                vazio(
+                    "INFORMACOES-ADICIONAIS",
+                    &[("DESCRICAO-INFORMACOES-ADICIONAIS", &o.info)],
+                )
+            };
             item(
-                a.elemento,
+                o.formato.elemento,
                 format!(
                     "<{}{}/><{}{}/>",
-                    a.basicos,
-                    refs(&basicos),
-                    a.detalhamento,
-                    refs(&detalhes)
-                ) + &autores(r, p, avisos),
+                    o.formato.basicos,
+                    refs(&o.basicos),
+                    o.formato.detalhamento,
+                    refs(&o.detalhes)
+                ) + &autores(r, p, avisos)
+                    + &info,
             )
         }
         Apresentacao => {
@@ -1267,16 +1280,22 @@ pub fn montar(
         agora.format("%d%m%Y"),
         agora.format("%H%M%S")
     ));
-    x.push_str(&vazio(
-        "DADOS-GERAIS",
-        &[
-            ("NOME-COMPLETO", &p.nome),
-            ("NOME-EM-CITACOES-BIBLIOGRAFICAS", &cit_pessoa(p)),
-            ("NACIONALIDADE", &p.nacionalidade),
-            ("SEXO", &p.sexo),
-            ("PERMISSAO-DE-DIVULGACAO", &p.permissao),
-        ],
-    ));
+    // O cabeçalho completo é o único que o Importar já aceitou; com poucos atributos há relatos
+    // de recusa pelo DTD.
+    if let Some(dg) = &p.dados_gerais {
+        x.push_str(dg);
+    } else {
+        x.push_str(&vazio(
+            "DADOS-GERAIS",
+            &[
+                ("NOME-COMPLETO", &p.nome),
+                ("NOME-EM-CITACOES-BIBLIOGRAFICAS", &cit_pessoa(p)),
+                ("NACIONALIDADE", &p.nacionalidade),
+                ("SEXO", &p.sexo),
+                ("PERMISSAO-DE-DIVULGACAO", &p.permissao),
+            ],
+        ));
+    }
     // os itens já estão na ordem do DTD: abre e fecha contêineres conforme o caminho muda
     let mut aberto: Vec<&str> = Vec::new();
     for (i, (l, _, _, r)) in itens.iter().enumerate() {
@@ -1364,6 +1383,7 @@ pub fn pessoa(conn: &Connection, xml_path: &Path) -> Pessoa {
         } else {
             "NAO".into()
         },
+        dados_gerais: crate::migration::lattes_xml::dados_gerais_xml(xml_path),
     }
 }
 
@@ -1427,69 +1447,60 @@ mod tests {
         assert_eq!(lugar("orientacoes", &r), Some(Lugar::AndamentoMestrado));
     }
 
-    /// Registro artístico → XML → registro: os campos da obra voltam iguais.
+    /// XML exportado pelo Lattes → registros → XML para o Importar.
     #[test]
-    fn producao_artistica_vai_e_volta() {
+    fn producao_artistica_sai_no_formato_que_o_importar_aceita() {
         let mut conn = crate::db::open_in_memory().unwrap();
-        let obras = [
-            serde_json::json!({
-                "ano": 2024, "tipo": "Artes cênicas", "titulo": "Peça & Cia", "journal": "Grupo X",
-                "autores": "Fulana de Teste; Beltrano Silva",
-                "arte_natureza": "Teatral", "arte_atividade": "Cenografia",
-                "arte_data_estreia": "2024-07-05", "arte_duracao": "70",
-                "arte_cidade": "São Paulo", "arte_itinerante": "Sim", "arte_pais": "Brasil"
-            }),
-            serde_json::json!({
-                "ano": 2023, "tipo": "Artes visuais", "titulo": "Instalação Y",
-                "arte_natureza": "Instalação", "arte_local": "Galeria"
-            }),
-            serde_json::json!({
-                "ano": 2022, "tipo": "Música", "titulo": "Trilha Z", "arte_natureza": "Trilha sonora"
-            }),
-            serde_json::json!({
-                "ano": 2021, "tipo": "Outra produção artística/cultural", "titulo": "Automação W",
-                "arte_natureza": "Automação cênica"
-            }),
-        ];
-        for o in &obras {
-            queries::insert_record(&conn, "producoes", o, None, None).unwrap();
-        }
-        let p = Pessoa {
-            nome: "Fulana de Teste".into(),
-            sexo: "FEMININO".into(),
-            permissao: "NAO".into(),
-            ..Default::default()
-        };
+        let dir = std::env::temp_dir().join(format!("lattes_arte_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let arq = dir.join("curriculo.xml");
+        // DADOS-GERAIS com atributo que o app não usa e texto acentuado em ISO-8859-1
+        let dados_gerais = r#"<DADOS-GERAIS NOME-COMPLETO="Fulana de Teste" NOME-EM-CITACOES-BIBLIOGRAFICAS="TESTE, F." NACIONALIDADE="B" SEXO="FEMININO" PERMISSAO-DE-DIVULGACAO="NAO" ORCID-ID=""><RESUMO-CV TEXTO-RESUMO-CV-RH="Atriz &amp; cenógrafa"/></DADOS-GERAIS>"#;
+        let texto = format!(
+            r#"<?xml version="1.0" encoding="ISO-8859-1" standalone="no"?><CURRICULO-VITAE SISTEMA-ORIGEM-XML="LATTES_OFFLINE" NUMERO-IDENTIFICADOR="1234567890123456">{dados_gerais}<OUTRA-PRODUCAO><PRODUCAO-ARTISTICA-CULTURAL><OUTRA-PRODUCAO-ARTISTICA-CULTURAL SEQUENCIA-PRODUCAO="1"><DADOS-BASICOS-DE-OUTRA-PRODUCAO-ARTISTICA-CULTURAL NATUREZA="Automação cênica" TITULO="Automação W" ANO="2021"/></OUTRA-PRODUCAO-ARTISTICA-CULTURAL><ARTES-CENICAS SEQUENCIA-PRODUCAO="2"><DADOS-BASICOS-DE-ARTES-CENICAS NATUREZA="TEATRAL" PAIS="Brasil" TITULO="Peça &amp; Cia" ANO="2024"/><DETALHAMENTO-DE-ARTES-CENICAS ATIVIDADE-DOS-AUTORES="Cenografia" DATA-ESTREIA="05072024" DURACAO="70" INSTITUICAO-PROMOTORA-DO-EVENTO="Grupo X" CIDADE-DO-EVENTO="São Paulo" FLAG-ITINERANTE="SIM"/></ARTES-CENICAS><ARTES-VISUAIS SEQUENCIA-PRODUCAO="3"><DADOS-BASICOS-DE-ARTES-VISUAIS NATUREZA="INSTALACAO" TITULO="Instalação Y" ANO="2023"/><DETALHAMENTO-DE-ARTES-VISUAIS LOCAL-DO-EVENTO="Galeria"/></ARTES-VISUAIS><MUSICA SEQUENCIA-PRODUCAO="4"><DADOS-BASICOS-DA-MUSICA NATUREZA="TRILHA_SONORA" TITULO="Trilha Z" ANO="2022"/></MUSICA></PRODUCAO-ARTISTICA-CULTURAL></OUTRA-PRODUCAO></CURRICULO-VITAE>"#
+        );
+        std::fs::write(&arq, latin1(&texto)).unwrap();
+        let lidos = crate::migration::lattes_xml::parse_lattes_xml(&arq).unwrap();
+        crate::migration::lattes_xml::import_items(&mut conn, &dir, &lidos, false).unwrap();
+        let p = pessoa(&conn, &arq);
+        let base = sequencia_do_xml(&arq);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let peca = queries::get_records(&conn, "producoes", None, None, None)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.titulo.as_deref() == Some("Peça & Cia"))
+            .unwrap();
+        assert_eq!(peca.tipo.as_deref(), Some("Artes cênicas"));
+        assert_eq!(peca.journal.as_deref(), Some("Grupo X"));
+        assert_eq!(
+            peca.arte.as_deref(),
+            Some(
+                r#"{"atividade":"Cenografia","cidade":"São Paulo","data_estreia":"2024-07-05","duracao":"70","itinerante":"Sim","natureza":"Teatral","pais":"Brasil"}"#
+            )
+        );
+
         let todos = listar(&conn, Path::new("."), &Filtro::default()).unwrap();
         assert!(todos
             .iter()
             .all(|c| c.destino.as_deref() == Some("Produção artística/cultural")));
         let sel: Vec<(String, i64)> = todos.iter().map(|c| (c.category.clone(), c.id)).collect();
-        let (xml, g) = montar(&conn, &sel, &p, 10).unwrap();
+        let (xml, g) = montar(&conn, &sel, &p, base).unwrap();
         assert_eq!((g.itens, g.avisos.len()), (4, 0), "{:?}", g.avisos);
-        let texto: String = xml.iter().map(|b| *b as char).collect();
-        assert!(texto.contains(r#"<DADOS-BASICOS-DE-ARTES-CENICAS NATUREZA="TEATRAL" PAIS="Brasil" TITULO="Peça &amp; Cia" ANO="2024"/>"#));
-        assert!(texto.contains(r#"DATA-ESTREIA="05072024" DURACAO="70""#));
-
-        let dir = std::env::temp_dir().join(format!("lattes_arte_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let arq = dir.join("arte.xml");
-        std::fs::write(&arq, &xml).unwrap();
-        let lidos = crate::migration::lattes_xml::parse_lattes_xml(&arq).unwrap();
-        conn.execute("DELETE FROM producoes", []).unwrap();
-        crate::migration::lattes_xml::import_items(&mut conn, &dir, &lidos, false).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        let volta = queries::get_records(&conn, "producoes", None, None, None).unwrap();
-        assert_eq!(volta.len(), 4);
-        for o in &obras {
-            let r = volta
-                .iter()
-                .find(|r| r.titulo.as_deref() == o["titulo"].as_str())
-                .unwrap();
-            assert_eq!(r.tipo.as_deref(), o["tipo"].as_str());
-            assert_eq!(r.journal.as_deref(), o["journal"].as_str());
-            assert_eq!(r.arte, arte::aplicar(o, None));
+        let saida: String = xml.iter().map(|b| *b as char).collect();
+        assert!(saida.contains(dados_gerais), "cabeçalho alterado: {saida}");
+        for elemento in ["<ARTES-", "<MUSICA", "> <", "\n"] {
+            assert!(!saida.contains(elemento), "{elemento:?} em {saida}");
         }
+        let eu = r#"<AUTORES NOME-COMPLETO-DO-AUTOR="Fulana de Teste" NOME-PARA-CITACAO="TESTE, F." ORDEM-DE-AUTORIA="1" NRO-ID-CNPQ="1234567890123456"/>"#;
+        assert!(saida.contains(&format!(
+            r#"<PRODUCAO-ARTISTICA-CULTURAL><APRESENTACAO-DE-OBRA-ARTISTICA SEQUENCIA-PRODUCAO="5"><DADOS-BASICOS-DA-APRESENTACAO-DE-OBRA-ARTISTICA NATUREZA="TEATRAL" PAIS="Brasil" TITULO="Peça &amp; Cia" ANO="2024"/><DETALHAMENTO-DA-APRESENTACAO-DE-OBRA-ARTISTICA ATIVIDADE-DOS-AUTORES="OUTRA" DURACAO-EM-MINUTOS="70" CIDADE="São Paulo" INSTITUICAO-PROMOTORA-DO-EVENTO="Grupo X"/>{}<INFORMACOES-ADICIONAIS DESCRICAO-INFORMACOES-ADICIONAIS="Função: Cenografia. Estreia: 05/07/2024. Itinerante: Sim."/></APRESENTACAO-DE-OBRA-ARTISTICA>"#,
+            eu
+        )), "{saida}");
+        // na ordem do DTD
+        let pos = |e: &str| saida.find(e).unwrap_or_else(|| panic!("{e} em {saida}"));
+        assert!(pos("<OBRA-DE-ARTES-VISUAIS ") < pos("<OUTRA-PRODUCAO-ARTISTICA-CULTURAL "));
+        assert!(pos("<OUTRA-PRODUCAO-ARTISTICA-CULTURAL ") < pos("<SONOPLASTIA "));
     }
 
     #[test]

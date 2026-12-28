@@ -103,7 +103,7 @@ export function renderLattesExportTool(view) {
       <div class="ql-step">
         <div>
           <b>1. XML atual do seu currículo</b>
-          <p>${st.xmlPath ? `<span class="mono">${escapeHtml(st.xmlPath)}</span>` : "O da pasta do currículo."} Baixe o mais recente no Lattes (Menu › Exportar › XML); o .zip serve. Ele é usado para saber o que já está lá e para numerar os itens novos.</p>
+          <p>${st.xmlPath ? `<span class="mono">${escapeHtml(st.xmlPath)}</span>` : "O da pasta do currículo."} Baixe o mais recente no Lattes (Menu › Exportar › XML); o .zip serve. Ele é usado para saber o que já está lá, para numerar os itens novos e para o cabeçalho do arquivo gerado.</p>
         </div>
         <div class="ql-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="lx-xml">📂 Escolher XML ou .zip…</button>
@@ -180,11 +180,11 @@ export function renderLattesExportTool(view) {
       <details class="lx-ajuda" ${salvo ? "open" : ""}>
         <summary>Como importar no Lattes</summary>
         <ol>
-          <li>No Currículo Lattes, abra <b>Menu › Importar</b> e envie este arquivo <b>.xml</b> (o Importar não aceita .zip).</li>
+          <li>No Currículo Lattes, abra <b>Menu › Importar</b> e envie este arquivo <b>.xml</b> (o Importar não aceita .zip). Ele leva os dados pessoais do seu currículo, como CPF e endereço: envie só ao Lattes e apague depois.</li>
           <li>No passo 2, marque os módulos e escolha em <b>"Produção C&amp;T a partir de"</b> o menor ano dos itens; senão os mais antigos nem aparecem.</li>
           <li>No passo 3, marque os itens com <b>quadrado verde</b> (novos). Os vermelhos já existem no seu currículo, pelo título, e o Lattes não deixa importá-los.</li>
           <li>Depois, complete no Lattes o que o app não guarda: instituição e curso das orientações e bancas, tipo de participação nos eventos, páginas e volume dos artigos.</li>
-          <li>Produção artística: importe primeiro <b>um item só</b> e confira natureza, atividade e datas no Lattes antes de enviar o resto.</li>
+          <li>Produção artística: entra em <b>Apresentação de obra artística</b> ou no tipo equivalente. Função, estreia e temporada vão para as informações adicionais. Importe primeiro <b>um item só</b> e confira antes de enviar o resto.</li>
           <li>Confira o resultado nas listas do Lattes: o Exportar só mostra a versão publicada, depois de você atualizar o currículo.</li>
         </ol>
         <p class="pd-more">Fora do Importar ficam formação, atuação profissional, projetos, prêmios e patentes: esses se cadastram direto no Lattes.</p>
