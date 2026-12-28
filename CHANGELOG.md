@@ -1,6 +1,8 @@
 # Histórico de versões
 
-## Não lançado
+## 1.5.0+arte.1
+
+Versão do fork, sobre a 1.5.0. A verificação de atualizações consulta o fork, para não trocar esta versão pela do projeto original.
 
 ### Produção artística e cultural
 - Novos tipos em Produções: **Artes cênicas**, **Artes visuais**, **Música** e **Outra produção artística/cultural**, com os campos do Lattes: natureza, atividade dos autores (função), tipo de evento, estreia, temporada, local, cidade, duração, premiação e obra de referência.
