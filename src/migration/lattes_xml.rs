@@ -383,6 +383,11 @@ const EVENTO_KINDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// SOFTWARE sem dados de registro: no Lattes é "Programa de computador sem registro", na
+/// produção técnica. Com registro, vai para Patentes e Registros (`PATENTE_KINDS`).
+pub const SOFTWARE_SEM_REGISTRO: &str = "Programas de computador sem registro";
+const SOFTWARE_SEM_REGISTRO_PASTA: &str = "5_producoes\\programas_sem_registro\\";
+
 const PATENTE_KINDS: &[(&str, &str, &str)] = &[
     (
         "SOFTWARE",
@@ -972,8 +977,19 @@ impl Builder {
             .and_then(|s| parse_year_str(&s[s.len() - 4..]))
         });
         let url = pick_url(&self.basic, &self.detail);
+        let mut category = self.category;
+        // o Lattes pode trazer REGISTRO-OU-PATENTE só com o tipo e o formato das datas
+        let sem_registro = self.elem == "SOFTWARE"
+            && !self.registro.iter().any(|(k, v)| {
+                k != "TIPO-PATENTE" && !k.starts_with("FORMATO-") && !v.trim().is_empty()
+            });
+        if sem_registro {
+            category = "producoes";
+            tipo = SOFTWARE_SEM_REGISTRO;
+            folder = SOFTWARE_SEM_REGISTRO_PASTA;
+        }
 
-        match self.category {
+        match category {
             "producoes" => {
                 let titulo = pick_title(&self.basic, &self.detail)?;
                 if self.elem == "TRABALHO-EM-EVENTOS" {
@@ -1023,6 +1039,9 @@ impl Builder {
                     item.arte = campos;
                     item.arte.extend(info);
                     item.journal = item.arte.remove("promotora").or(promotora);
+                } else if sem_registro {
+                    // o que o XML traz aqui é a financiadora, não a promotora
+                    item.journal = info.get("promotora").cloned();
                 } else if item.journal.is_none() {
                     item.journal = info.get("promotora").cloned();
                 }
@@ -2366,25 +2385,29 @@ impl TitleIndex {
 
     /// true se já existe (exato ou ≥ 0,92 de similaridade); senão registra e devolve false.
     fn seen_or_insert(&mut self, title: &str, marca: Marca) -> bool {
+        let existe = self.seen(title, &marca);
+        if !existe {
+            self.insert(title, marca);
+        }
+        existe
+    }
+
+    fn seen(&self, title: &str, marca: &Marca) -> bool {
         let key = normalize_title(title);
         if key.is_empty() {
             return true;
         }
         let t = crate::files::linker::trigrams(title);
         let lt = t.len() as f64;
-        let existe = self.itens.iter().any(|(k, o, m)| {
-            if m.distinta(&marca) {
+        self.itens.iter().any(|(k, o, m)| {
+            if m.distinta(marca) {
                 return false;
             }
             let lo = o.len() as f64;
             *k == key
                 || (lt.min(lo) / lt.max(lo).max(1.0) >= 0.85
                     && crate::files::linker::dice(&t, o) >= 0.92)
-        });
-        if !existe {
-            self.itens.push((key, t, marca));
-        }
-        existe
+        })
     }
 }
 
@@ -2409,6 +2432,8 @@ impl MultiTitleIndex {
             ("encargos", "SELECT COALESCE(titulo, descricao), ano, NULL, NULL, NULL FROM atuacao WHERE COALESCE(titulo, descricao) IS NOT NULL"),
             ("projetos", "SELECT descricao, NULL, NULL, NULL, NULL FROM projetos WHERE descricao IS NOT NULL"),
             ("patentes", "SELECT descricao, NULL, NULL, NULL, NULL FROM patentes WHERE descricao IS NOT NULL"),
+            // até a 1.5.0+arte.1, todo software importado ficava em patentes
+            ("software", "SELECT descricao, NULL, NULL, NULL, NULL FROM patentes WHERE descricao IS NOT NULL AND (fold(tipo) LIKE '%programa%' OR fold(tipo) LIKE '%software%')"),
             ("eventos", "SELECT descricao, ano, NULL, NULL, NULL FROM eventos WHERE descricao IS NOT NULL"),
         ] {
             let mut idx = TitleIndex::default();
@@ -2536,6 +2561,14 @@ impl MultiTitleIndex {
                 }
             }
             _ => {}
+        }
+        if it.tipo == SOFTWARE_SEM_REGISTRO
+            && self
+                .by_cat
+                .get("software")
+                .is_some_and(|i| i.seen(text, &marca))
+        {
+            return true;
         }
         self.by_cat
             .entry(cat)

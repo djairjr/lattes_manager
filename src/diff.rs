@@ -4,7 +4,7 @@
 use crate::db::{queries, schema};
 use crate::migration::lattes_xml::{
     nivel_formacao, normalize_title, parse_lattes_xml, parse_profile, titulo_vinculo,
-    trabalho_do_evento, XmlProduction,
+    trabalho_do_evento, XmlProduction, SOFTWARE_SEM_REGISTRO,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -85,6 +85,19 @@ fn category_label(cat: &str) -> String {
     .to_string()
 }
 
+/// Softwares importados antes da 1.5.0+arte.2 ficaram em patentes, mesmo sem registro. Devolve os
+/// títulos deles, para que o software sem registro do XML seja comparado com o que já existe.
+fn softwares_em_patentes<'a>(itens: impl Iterator<Item = &'a GenericItem>) -> HashSet<String> {
+    itens
+        .filter(|g| g.category == "patentes")
+        .filter(|g| {
+            let t = crate::db::fold(&g.tipo);
+            t.contains("programa") || t.contains("software")
+        })
+        .map(|g| normalize_title(&g.titulo))
+        .collect()
+}
+
 /// Item intermediário uniforme para comparação entre XMLs ou banco de dados.
 #[derive(Debug, Clone)]
 struct GenericItem {
@@ -143,6 +156,15 @@ impl GenericItem {
             disciplina: r.disciplina.clone(),
             horas: r.horas,
             norm_key,
+        }
+    }
+
+    /// Leva o software sem registro para patentes quando é lá que ele está cadastrado.
+    fn alinhar_software(&mut self, em_patentes: &HashSet<String>) {
+        let nt = normalize_title(&self.titulo);
+        if self.tipo == SOFTWARE_SEM_REGISTRO && em_patentes.contains(&nt) {
+            self.category = "patentes".into();
+            self.norm_key = format!("patentes::{}::{}", self.ano.unwrap_or(0), nt);
         }
     }
 
@@ -245,7 +267,7 @@ pub fn compare_lattes_versions(
     let prof_new = parse_profile(xml_path_new).ok();
     let items_new_raw =
         parse_lattes_xml(xml_path_new).map_err(|e| format!("Erro ao ler XML novo: {}", e))?;
-    let items_new: Vec<GenericItem> = items_new_raw.iter().map(GenericItem::from_xml).collect();
+    let mut items_new: Vec<GenericItem> = items_new_raw.iter().map(GenericItem::from_xml).collect();
 
     // 2. Carrega a Base Antiga (Base A) — do arquivo antigo ou do banco SQLite
     let (title_old, date_old, items_old): (String, Option<String>, Vec<GenericItem>) =
@@ -297,6 +319,11 @@ pub fn compare_lattes_versions(
         .map(|p| p.nome.clone())
         .unwrap_or_else(|| "Novo XML Lattes".into());
     let date_new = prof_new.as_ref().map(|p| p.atualizacao.clone());
+
+    let em_patentes = softwares_em_patentes(items_old.iter());
+    for it in &mut items_new {
+        it.alinhar_software(&em_patentes);
+    }
 
     // 3. Monta índices por chave normalizada (categoria + ano + título)
     let mut old_by_key: HashMap<String, GenericItem> = HashMap::new();
@@ -554,19 +581,6 @@ pub fn cross_check_db_vs_xml(
     let xml_raw =
         parse_lattes_xml(xml_path).map_err(|e| format!("Erro ao ler XML do Lattes: {}", e))?;
 
-    // Agrupa itens do XML por categoria normalizada (encargos e disciplinas -> atuacao)
-    let mut xml_by_cat: ItemsByCategory<XmlProduction> = HashMap::new();
-    for x in xml_raw {
-        let g = GenericItem::from_xml(&x);
-        let cands = candidate_norm_titles_xml(&x);
-        let doi = norm_doi(x.doi.as_deref());
-        let tris = crate::files::linker::trigrams(&g.titulo);
-        xml_by_cat
-            .entry(g.category.clone())
-            .or_default()
-            .push((x, g, cands, doi, tris));
-    }
-
     // Carrega registros do banco atual por categoria
     let db_cats = crate::tools::all_categories(conn);
     let mut db_by_cat: ItemsByCategory<crate::db::models::RecordDto> = HashMap::new();
@@ -581,6 +595,22 @@ pub fn cross_check_db_vs_xml(
                 entry.push((r, g, cands, doi, tris));
             }
         }
+    }
+
+    let em_patentes = softwares_em_patentes(db_by_cat.values().flatten().map(|(_, g, ..)| g));
+
+    // Agrupa itens do XML por categoria normalizada (encargos e disciplinas -> atuacao)
+    let mut xml_by_cat: ItemsByCategory<XmlProduction> = HashMap::new();
+    for x in xml_raw {
+        let mut g = GenericItem::from_xml(&x);
+        g.alinhar_software(&em_patentes);
+        let cands = candidate_norm_titles_xml(&x);
+        let doi = norm_doi(x.doi.as_deref());
+        let tris = crate::files::linker::trigrams(&g.titulo);
+        xml_by_cat
+            .entry(g.category.clone())
+            .or_default()
+            .push((x, g, cands, doi, tris));
     }
 
     // Ordem canônica das categorias
@@ -886,5 +916,70 @@ mod tests {
         assert_eq!(prod.only_in_xml, 1);
         assert_eq!(prod.only_in_db, 1);
         assert_eq!(prod.union_count, 3);
+    }
+    /// Software importado quando todos iam para patentes: visível e reconhecido pelo XML.
+    #[test]
+    fn software_antigo_em_patentes_nao_se_repete() {
+        use crate::migration::lattes_xml::{import_items, preview};
+        let mut conn = crate::db::open_in_memory().unwrap();
+        queries::insert_record(
+            &conn,
+            "patentes",
+            &json!({ "ano": 2024, "tipo": "Programas de computador", "descricao": "Programa Antigo" }),
+            None,
+            None,
+        )
+        .unwrap();
+        let sw = |t: &str, reg: &str| {
+            format!(
+                r#"<SOFTWARE><DADOS-BASICOS-DO-SOFTWARE TITULO-DO-SOFTWARE="{t}" ANO="2024"/><DETALHAMENTO-DO-SOFTWARE INSTITUICAO-FINANCIADORA="Fundo X">{reg}</DETALHAMENTO-DO-SOFTWARE></SOFTWARE>"#
+            )
+        };
+        let vazio = r#"<REGISTRO-OU-PATENTE TIPO-PATENTE="PROGRAMA_DE_COMPUTADOR_PC" CODIGO-DO-REGISTRO-OU-PATENTE="" FORMATO-DATA-PEDIDO="DDMMAAAA"/>"#;
+        let registro = r#"<REGISTRO-OU-PATENTE CODIGO-DO-REGISTRO-OU-PATENTE="BR5120240001"/>"#;
+        let dir = tempfile::tempdir().unwrap();
+        let xml = dir.path().join("c.xml");
+        std::fs::write(
+            &xml,
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><CURRICULO-VITAE><PRODUCAO-TECNICA>{}{}{}</PRODUCAO-TECNICA></CURRICULO-VITAE>"#,
+                sw("Programa Antigo", ""),
+                sw("Aplicativo Inédito", vazio),
+                sw("Sistema Registrado", registro)
+            ),
+        )
+        .unwrap();
+
+        let cc = cross_check_db_vs_xml(&conn, &xml).unwrap();
+        assert_eq!(
+            (cc.total_intersection, cc.total_only_xml, cc.total_only_db),
+            (1, 2, 0)
+        );
+        let d = compare_lattes_versions(&conn, &xml, None).unwrap();
+        assert_eq!((d.total_added, d.total_removed), (2, 0));
+
+        let itens = preview(&conn, &xml).unwrap();
+        assert_eq!(
+            import_items(&mut conn, dir.path(), &itens, false).unwrap(),
+            2
+        );
+        let ver = |cat: &str| -> Vec<(String, Option<String>)> {
+            let mut v: Vec<_> = queries::get_records(&conn, cat, None, None, None)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.titulo.or(r.descricao).unwrap(), r.journal))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ver("producoes"), [("Aplicativo Inédito".to_string(), None)]);
+        assert_eq!(
+            ver("patentes"),
+            [
+                ("Programa Antigo".to_string(), None),
+                ("Sistema Registrado".to_string(), None)
+            ]
+        );
+        assert!(preview(&conn, &xml).unwrap().iter().all(|i| i.duplicate));
     }
 }

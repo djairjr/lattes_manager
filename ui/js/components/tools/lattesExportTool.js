@@ -10,7 +10,7 @@ const MAX_ROWS = 400;
 
 const CATS = [
   ["producoes", "Produções"],
-  ["patentes", "Softwares"],
+  ["patentes", "Softwares em Patentes e Registros"],
   ["orientacoes", "Orientações"],
   ["bancas", "Bancas"],
   ["eventos", "Eventos"],

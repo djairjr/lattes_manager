@@ -203,6 +203,18 @@ fn tem(t: &str, ks: &[&str]) -> bool {
     ks.iter().any(|k| t.contains(k))
 }
 
+/// Cliente ou local do trabalho, nas informações adicionais: não é INSTITUICAO-FINANCIADORA.
+fn info_instituicao(veiculo: &str) -> String {
+    if veiculo.trim().is_empty() {
+        return String::new();
+    }
+    let info = format!("Instituição ou evento: {}.", veiculo.trim());
+    vazio(
+        "INFORMACOES-ADICIONAIS",
+        &[("DESCRICAO-INFORMACOES-ADICIONAIS", &info)],
+    )
+}
+
 /// Para onde vai o registro no XML; None = o Importar do Lattes não tem esse tipo.
 fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
     use Lugar::*;
@@ -243,6 +255,10 @@ fn lugar(cat: &str, r: &RecordDto) -> Option<Lugar> {
             TrabalhoTecnico
         } else if t.starts_with("curso") {
             Curso
+        } else if t.starts_with("programas de computador")
+            || t.starts_with("programa de computador")
+        {
+            Software
         } else if t.contains("material didatico") {
             MaterialDidatico
         } else if tem(&t, &["radio", "tv"]) {
@@ -767,7 +783,8 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                     ("DOI", &doi),
                 ],
             ) + &vazio("DETALHAMENTO-DO-SOFTWARE", &[])
-                + &autores(r, p, avisos),
+                + &autores(r, p, avisos)
+                + &info_instituicao(&veiculo),
         ),
         TrabalhoTecnico => item(
             "TRABALHO-TECNICO",
@@ -782,16 +799,7 @@ fn elemento(l: Lugar, r: &RecordDto, p: &Pessoa, seq: u64, avisos: &mut Vec<Stri
                 ],
             ) + &vazio("DETALHAMENTO-DO-TRABALHO-TECNICO", &[])
                 + &autores(r, p, avisos)
-                // cliente ou local do trabalho; não é INSTITUICAO-FINANCIADORA
-                + &if veiculo.trim().is_empty() {
-                    String::new()
-                } else {
-                    let info = format!("Instituição ou evento: {}.", veiculo.trim());
-                    vazio(
-                        "INFORMACOES-ADICIONAIS",
-                        &[("DESCRICAO-INFORMACOES-ADICIONAIS", &info)],
-                    )
-                },
+                + &info_instituicao(&veiculo),
         ),
         ApresentacaoObra | ArranjoMusical | ComposicaoMusical | ObraVisual | OutraArtistica
         | Sonoplastia => {
@@ -1460,6 +1468,14 @@ mod tests {
         assert_eq!(
             l("patentes", "Programas de computador"),
             Some(Lugar::Software)
+        );
+        assert_eq!(
+            l("producoes", "Programas de computador sem registro"),
+            Some(Lugar::Software)
+        );
+        assert_eq!(
+            l("producoes", "Programas de rádio/TV"),
+            Some(Lugar::RadioTv)
         );
         assert_eq!(l("patentes", "Patentes"), None);
         assert_eq!(

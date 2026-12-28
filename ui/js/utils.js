@@ -312,6 +312,7 @@ export const DEFAULT_CATEGORY_SUBFOLDERS = {
     { description: "Mídias sociais/blog", folder: "5_producoes\\midias_sociais\\" },
     { description: "Programas de rádio/TV", folder: "5_producoes\\radio_tv\\" },
     { description: "Trabalhos técnicos", folder: "5_producoes\\trabalhos_tecnicos\\" },
+    { description: "Programas de computador sem registro", folder: "5_producoes\\programas_sem_registro\\" },
     { description: "Artes cênicas", folder: "5_producoes\\artistica_cultural\\artes_cenicas\\" },
     { description: "Artes visuais", folder: "5_producoes\\artistica_cultural\\artes_visuais\\" },
     { description: "Música", folder: "5_producoes\\artistica_cultural\\musica\\" },
@@ -762,7 +763,7 @@ export const CATEGORY_SCHEMAS = {
 
   patentes: {
     name: "Patentes e Registros",
-    subtitle: "Propriedade intelectual, pedidos no INPI e registros computacionais",
+    subtitle: "Propriedade intelectual, pedidos no INPI e programas de computador com registro",
     group: "Patentes",
     icon: "💡",
     folder: "6_patentes",
@@ -1132,7 +1133,7 @@ export function categoryColor(cat, palette = {}) {
 
 /** Sequência das atividades dentro de cada seção, na ordem em que aparecem no Lattes. */
 const ACTIVITY_ORDER = {
-  producoes: [/artigos? (completos?|publicados?)/, /artigos? aceitos?/, /^livros?\b|livros? (publicados?|organizados?)/, /capitulos?/, /textos? em jornais|jornais|revistas/, /trabalhos? completos?/, /resumos? completos?/, /resumos? expandidos?/, /resumos?/, /apresenta|trabalhos?\s*\/\s*palestras?|palestras?/, /cursos?/, /material didatico|didatico/, /midias?|blog/, /radio|tv|televis/, /artigo/],
+  producoes: [/artigos? (completos?|publicados?)/, /artigos? aceitos?/, /^livros?\b|livros? (publicados?|organizados?)/, /capitulos?/, /textos? em jornais|jornais|revistas/, /trabalhos? completos?/, /resumos? completos?/, /resumos? expandidos?/, /resumos?/, /apresenta|trabalhos?\s*\/\s*palestras?|palestras?/, /cursos?/, /material didatico|didatico/, /midias?|blog/, /radio|tv|televis/, /programas? de computador/, /artigo/],
   formacao: [/formacao academica|titulacao/, /pos-?doutorado/, /doutorado/, /mestrado/, /especializa|mba/, /graduacao/, /aperfeicoamento/, /extensao/, /curta duracao/],
   atuacao: [/atuacao profissional|vinculo/, /ensino|disciplina/, /direcao|diretor/, /chefia|chefe/, /coordenacao|coordenador/, /supervisao/, /comissao|comite/, /corpo editorial|editorial/, /linha de pesquisa/, /revisor/],
   encargos: [/direcao|diretor/, /chefia|chefe/, /coordenacao|coordenador/, /supervisao/, /comissao|comite|colegiado/, /pesquisa/, /extensao/, /diversos/],
